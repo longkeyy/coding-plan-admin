@@ -1,0 +1,190 @@
+package adapter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// baiduAdapter handles Baidu ERNIE API with OAuth2 authentication
+// Uses AK+SK format: "ak:sk"
+type baiduAdapter struct {
+	baseURL     string
+	ak          string // Baidu API Key
+	sk          string // Baidu Secret Key
+	models      []string
+	accessToken string
+	tokenExpiry time.Time
+	mu          sync.Mutex
+}
+
+func newBaiduAdapter(baseURL, apiKey string, models []string) ProviderAdapter {
+	parts := strings.SplitN(apiKey, ":", 2)
+	ak, sk := "", ""
+	if len(parts) == 2 {
+		ak, sk = parts[0], parts[1]
+	}
+	return &baiduAdapter{baseURL: baseURL, ak: ak, sk: sk, models: models}
+}
+
+// getAccessToken fetches or refreshes the OAuth2 access token
+func (a *baiduAdapter) getAccessToken(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.accessToken != "" && time.Now().Before(a.tokenExpiry) {
+		return a.accessToken, nil
+	}
+
+	tokenURL := fmt.Sprintf("https://aip.baidubce.com/oauth/2.0/token?grant_type=client_credentials&client_id=%s&client_secret=%s", a.ak, a.sk)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, nil)
+	if err != nil {
+		return "", err
+	}
+
+	client := &http.Client{}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetch access token: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var result struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+		Error       string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", err
+	}
+	if result.Error != "" {
+		return "", fmt.Errorf("baidu oauth error: %s", result.Error)
+	}
+
+	a.accessToken = result.AccessToken
+	a.tokenExpiry = time.Now().Add(time.Duration(result.ExpiresIn-60) * time.Second)
+	return a.accessToken, nil
+}
+
+// modelEndpoint returns the Baidu API endpoint for a given model
+func modelEndpoint(model string) string {
+	endpoints := map[string]string{
+		"ernie-4.5":   "completions_pro",
+		"ernie-3.5":   "completions",
+		"ernie-speed": "ernie_speed",
+	}
+	if ep, ok := endpoints[model]; ok {
+		return ep
+	}
+	return "completions"
+}
+
+func (a *baiduAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
+	token, err := a.getAccessToken(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get access token: %w", err)
+	}
+
+	// Convert OpenAI format to Baidu format
+	baiduReq := map[string]any{
+		"messages": req.Messages,
+		"stream":   req.Stream,
+	}
+
+	body, err := json.Marshal(baiduReq)
+	if err != nil {
+		return nil, err
+	}
+
+	endpoint := modelEndpoint(req.Model)
+	apiURL := fmt.Sprintf("%s/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s",
+		a.baseURL, endpoint, url.QueryEscape(token))
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+
+	if req.Stream {
+		_, _ = io.Copy(w, resp.Body)
+		return &UsageResult{}, nil
+	}
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse Baidu usage format and convert to OpenAI format
+	var baiduResp struct {
+		Result string `json:"result"`
+		Usage  struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+		ErrorCode int    `json:"error_code"`
+		ErrorMsg  string `json:"error_msg"`
+	}
+	if err := json.Unmarshal(respBody, &baiduResp); err != nil {
+		_, _ = w.Write(respBody)
+		return &UsageResult{}, nil
+	}
+
+	// Convert to OpenAI-compatible response format
+	openaiResp := map[string]any{
+		"object": "chat.completion",
+		"model":  req.Model,
+		"choices": []map[string]any{
+			{
+				"index": 0,
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": baiduResp.Result,
+				},
+				"finish_reason": "stop",
+			},
+		},
+		"usage": map[string]any{
+			"prompt_tokens":     baiduResp.Usage.PromptTokens,
+			"completion_tokens": baiduResp.Usage.CompletionTokens,
+			"total_tokens":      baiduResp.Usage.PromptTokens + baiduResp.Usage.CompletionTokens,
+		},
+	}
+
+	out, _ := json.Marshal(openaiResp)
+	_, _ = w.Write(out)
+	return &UsageResult{
+		InputTokens:  baiduResp.Usage.PromptTokens,
+		OutputTokens: baiduResp.Usage.CompletionTokens,
+	}, nil
+}
+
+func (a *baiduAdapter) ListModels(ctx context.Context) ([]string, error) {
+	if len(a.models) > 0 {
+		return a.models, nil
+	}
+	return []string{"ernie-4.5", "ernie-3.5", "ernie-speed"}, nil
+}
+
+func (a *baiduAdapter) Test(ctx context.Context) error {
+	_, err := a.getAccessToken(ctx)
+	return err
+}
