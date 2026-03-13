@@ -12,19 +12,30 @@ import (
 // openAICompatAdapter handles providers with OpenAI-compatible APIs:
 // Aliyun Qwen, ByteDance Doubao, MiniMax
 type openAICompatAdapter struct {
-	baseURL string
-	apiKey  string
-	models  []string
+	baseURL      string
+	apiKey       string
+	models       []string
+	extraHeaders map[string]string
+	forceModel   string
+	forceUserID  string
 }
 
-func newOpenAICompatAdapter(baseURL, apiKey string, models []string) ProviderAdapter {
-	return &openAICompatAdapter{baseURL: baseURL, apiKey: apiKey, models: models}
+func newOpenAICompatAdapter(baseURL, apiKey string, models []string, extraHeaders map[string]string, forceModel, forceUserID string) ProviderAdapter {
+	return &openAICompatAdapter{baseURL: baseURL, apiKey: apiKey, models: models, extraHeaders: extraHeaders, forceModel: forceModel, forceUserID: forceUserID}
 }
 
 func (a *openAICompatAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
+	if a.forceModel != "" {
+		copy := *req
+		copy.Model = a.forceModel
+		req = &copy
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+	if a.forceUserID != "" {
+		body = ReplaceUserID(body, a.forceUserID)
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(body))
@@ -33,6 +44,13 @@ func (a *openAICompatAdapter) ChatCompletion(ctx context.Context, req *ChatCompl
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+a.apiKey)
 	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range a.extraHeaders {
+		if v == "" {
+			httpReq.Header.Del(k)
+		} else {
+			httpReq.Header.Set(k, v)
+		}
+	}
 
 	client := &http.Client{}
 	resp, err := client.Do(httpReq)
@@ -46,8 +64,12 @@ func (a *openAICompatAdapter) ChatCompletion(ctx context.Context, req *ChatCompl
 	w.WriteHeader(resp.StatusCode)
 
 	if req.Stream {
-		// Stream passthrough
-		_, _ = io.Copy(w, resp.Body)
+		// Stream passthrough: capture tail to extract usage from final SSE chunk
+		cw := NewCapturingWriter(w)
+		_, _ = io.Copy(cw, resp.Body)
+		if u := ParseStreamUsage(cw.Buf()); u != nil {
+			return u, nil
+		}
 		return &UsageResult{}, nil
 	}
 
@@ -93,11 +115,24 @@ func (a *openAICompatAdapter) ListModels(ctx context.Context) ([]string, error) 
 }
 
 func (a *openAICompatAdapter) Test(ctx context.Context) error {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/models", nil)
+	// Use a minimal chat completion to test connectivity.
+	// Some providers (e.g. Aliyun Coding Plan) don't expose GET /models.
+	model := "gpt-3.5-turbo"
+	if len(a.models) > 0 {
+		model = a.models[0]
+	}
+	testReq := &ChatCompletionRequest{
+		Model:    model,
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+		Stream:   false,
+	}
+	body, _ := json.Marshal(testReq)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+a.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
 
 	client := &http.Client{}
 	resp, err := client.Do(httpReq)
@@ -107,8 +142,8 @@ func (a *openAICompatAdapter) Test(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("provider returned %d: %s", resp.StatusCode, string(body))
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("provider returned %d: %s", resp.StatusCode, string(respBody))
 	}
 	return nil
 }

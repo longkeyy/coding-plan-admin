@@ -11,9 +11,15 @@ type Log struct {
 	Model     string `gorm:"index;size:128" json:"model"`
 
 	// Metering: coding plan bills by count + we also track tokens
-	RequestCount int `gorm:"default:1" json:"request_count"`
-	InputTokens  int `gorm:"default:0" json:"input_tokens"`
-	OutputTokens int `gorm:"default:0" json:"output_tokens"`
+	RequestCount int `gorm:"default:1"  json:"request_count"`
+	InputTokens  int `gorm:"default:0"  json:"input_tokens"`
+	OutputTokens int `gorm:"default:0"  json:"output_tokens"`
+
+	// Request detail
+	IsStream       bool   `gorm:"default:false" json:"is_stream"`
+	RequestPreview string `gorm:"size:512"      json:"request_preview"` // first user message, truncated
+	RequestBody    string `gorm:"type:text"     json:"request_body"`    // full request body (JSON)
+	ResponseBody   string `gorm:"type:text"     json:"response_body"`   // full response body (JSON or SSE)
 
 	// Request metadata
 	Duration   int    `json:"duration"`

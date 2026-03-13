@@ -12,9 +12,16 @@ const TokenKey = "token"
 
 func APIKeyAuth(tokenSvc *tokenapp.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		key := strings.TrimPrefix(authHeader, "Bearer ")
-		if key == "" || key == authHeader {
+		// Support Anthropic "x-api-key: sk-..." and OpenAI "Authorization: Bearer sk-..."
+		key := c.GetHeader("x-api-key")
+		if key == "" {
+			authHeader := c.GetHeader("Authorization")
+			key = strings.TrimPrefix(authHeader, "Bearer ")
+			if key == authHeader {
+				key = ""
+			}
+		}
+		if key == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{
 					"message": "missing or invalid API key",

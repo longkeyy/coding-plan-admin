@@ -23,24 +23,27 @@ import (
 //     base_url = https://aip.baidubce.com
 //     Exchanges AK+SK for access_token via OAuth2.
 type baiduAdapter struct {
-	baseURL     string
-	ak          string // Qianfan API Key (OAuth2 mode)
-	sk          string // Qianfan Secret Key (OAuth2 mode)
-	plainToken  string // AI Studio access token (Bearer mode)
-	models      []string
-	accessToken string
-	tokenExpiry time.Time
-	mu          sync.Mutex
+	baseURL      string
+	ak           string // Qianfan API Key (OAuth2 mode)
+	sk           string // Qianfan Secret Key (OAuth2 mode)
+	plainToken   string // AI Studio access token (Bearer mode)
+	models       []string
+	extraHeaders map[string]string
+	forceModel   string
+	forceUserID  string
+	accessToken  string
+	tokenExpiry  time.Time
+	mu           sync.Mutex
 }
 
-func newBaiduAdapter(baseURL, apiKey string, models []string) ProviderAdapter {
+func newBaiduAdapter(baseURL, apiKey string, models []string, extraHeaders map[string]string, forceModel, forceUserID string) ProviderAdapter {
 	if strings.Contains(apiKey, ":") {
 		// Qianfan OAuth2 mode: "AK:SK"
 		parts := strings.SplitN(apiKey, ":", 2)
-		return &baiduAdapter{baseURL: baseURL, ak: parts[0], sk: parts[1], models: models}
+		return &baiduAdapter{baseURL: baseURL, ak: parts[0], sk: parts[1], models: models, extraHeaders: extraHeaders, forceModel: forceModel, forceUserID: forceUserID}
 	}
 	// AI Studio Bearer mode: plain access token
-	return &baiduAdapter{baseURL: baseURL, plainToken: apiKey, models: models}
+	return &baiduAdapter{baseURL: baseURL, plainToken: apiKey, models: models, extraHeaders: extraHeaders, forceModel: forceModel, forceUserID: forceUserID}
 }
 
 // getAccessToken fetches or refreshes the OAuth2 access token
@@ -96,6 +99,11 @@ func modelEndpoint(model string) string {
 }
 
 func (a *baiduAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
+	if a.forceModel != "" {
+		copy := *req
+		copy.Model = a.forceModel
+		req = &copy
+	}
 	// AI Studio mode: OpenAI-compatible, use plain Bearer token
 	if a.plainToken != "" {
 		return a.chatCompletionOpenAI(ctx, req, w)
@@ -110,12 +118,22 @@ func (a *baiduAdapter) chatCompletionOpenAI(ctx context.Context, req *ChatComple
 	if err != nil {
 		return nil, err
 	}
+	if a.forceUserID != "" {
+		body = ReplaceUserID(body, a.forceUserID)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+a.plainToken)
 	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range a.extraHeaders {
+		if v == "" {
+			httpReq.Header.Del(k)
+		} else {
+			httpReq.Header.Set(k, v)
+		}
+	}
 
 	client := &http.Client{}
 	resp, err := client.Do(httpReq)
@@ -154,6 +172,9 @@ func (a *baiduAdapter) chatCompletionQianfan(ctx context.Context, req *ChatCompl
 	if err != nil {
 		return nil, err
 	}
+	if a.forceUserID != "" {
+		body = ReplaceUserID(body, a.forceUserID)
+	}
 
 	endpoint := modelEndpoint(req.Model)
 	apiURL := fmt.Sprintf("%s/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s",
@@ -164,6 +185,13 @@ func (a *baiduAdapter) chatCompletionQianfan(ctx context.Context, req *ChatCompl
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	for k, v := range a.extraHeaders {
+		if v == "" {
+			httpReq.Header.Del(k)
+		} else {
+			httpReq.Header.Set(k, v)
+		}
+	}
 
 	client := &http.Client{}
 	resp, err := client.Do(httpReq)

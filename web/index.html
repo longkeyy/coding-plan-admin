@@ -33,7 +33,7 @@
     .tag-active { background: #e8f5e9; color: #2e7d32; }
     .tag-inactive { background: #ffebee; color: #c62828; }
     .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 100; }
-    .modal { background: #fff; border-radius: 8px; padding: 24px; width: 480px; max-width: 95vw; }
+    .modal { background: #fff; border-radius: 8px; padding: 24px; width: 480px; max-width: 95vw; max-height: 90vh; overflow-y: auto; }
     .modal h3 { margin-bottom: 16px; }
     .form-group { margin-bottom: 14px; }
     .form-group label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; }
@@ -43,6 +43,11 @@
     .alert { padding: 10px 14px; border-radius: 4px; margin-bottom: 12px; font-size: 13px; }
     .alert-error { background: #ffebee; color: #c62828; }
     .alert-success { background: #e8f5e9; color: #2e7d32; }
+    .log-detail-row { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f0f0f0; font-size: 13px; }
+    .log-detail-row:last-child { border-bottom: none; }
+    .log-detail-label { color: #888; min-width: 110px; flex-shrink: 0; }
+    .log-detail-value { word-break: break-all; color: #222; }
+    .log-detail-pre { background: #f5f5f5; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 300px; overflow-y: auto; }
     .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
     .login-wrap { display: flex; align-items: center; justify-content: center; min-height: 100vh; background: #f5f5f5; }
     .login-card { background: #fff; padding: 40px; border-radius: 12px; width: 360px; box-shadow: 0 4px 16px rgba(0,0,0,0.1); }
@@ -137,7 +142,8 @@
               <td>{{ formatNumber(ch.total_output_tok) }}</td>
               <td><span class="tag" :class="ch.status===1?'tag-active':'tag-inactive'">{{ ch.status===1?'启用':'禁用' }}</span></td>
               <td>
-                <button class="btn btn-secondary btn-sm" @click="testChannel(ch.id)">测试</button>
+                <button class="btn btn-secondary btn-sm" @click="openEditChannelModal(ch)">编辑</button>
+                <button class="btn btn-secondary btn-sm" style="margin-left:4px" @click="testChannel(ch.id)">测试</button>
                 <button class="btn btn-danger btn-sm" style="margin-left:4px" @click="deleteChannel(ch.id)">删除</button>
               </td>
             </tr>
@@ -182,17 +188,18 @@
         </div>
         <div class="card">
           <table>
-            <tr><th>时间</th><th>Token ID</th><th>Channel ID</th><th>模型</th><th>请求次数</th><th>输入Token</th><th>输出Token</th><th>耗时(ms)</th><th>状态</th></tr>
-            <tr v-for="l in logs" :key="l.id">
+            <tr><th>时间</th><th>Token ID</th><th>Channel ID</th><th>模型</th><th>流式</th><th>输入Token</th><th>输出Token</th><th>耗时(ms)</th><th>状态</th><th>请求内容预览</th></tr>
+            <tr v-for="l in logs" :key="l.id" @click="logDetail=l" style="cursor:pointer">
               <td>{{ formatTime(l.created_at) }}</td>
               <td>{{ l.token_id }}</td>
               <td>{{ l.channel_id }}</td>
               <td><code>{{ l.model }}</code></td>
-              <td>{{ l.request_count }}</td>
+              <td><span class="tag" :class="l.is_stream?'tag-active':'tag-inactive'">{{ l.is_stream?'是':'否' }}</span></td>
               <td>{{ l.input_tokens }}</td>
               <td>{{ l.output_tokens }}</td>
               <td>{{ l.duration }}</td>
               <td><span class="tag" :class="l.status_code<400?'tag-active':'tag-inactive'">{{ l.status_code }}</span></td>
+              <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:#666">{{ l.request_preview || '-' }}</td>
             </tr>
           </table>
           <div style="margin-top:12px;display:flex;gap:8px">
@@ -208,7 +215,7 @@
   <!-- Channel Modal -->
   <div class="modal-overlay" v-if="channelModal.show" @click.self="channelModal.show=false">
     <div class="modal">
-      <h3>添加 Channel</h3>
+      <h3>{{ channelModal.editId ? '编辑 Channel' : '添加 Channel' }}</h3>
       <div class="alert alert-error" v-if="channelModal.error">{{ channelModal.error }}</div>
       <div class="form-group">
         <label>名称 *</label>
@@ -225,16 +232,35 @@
         </select>
       </div>
       <div class="form-group">
-        <label>Base URL（留空用默认）</label>
+        <label>OpenAI Base URL（留空用默认）</label>
         <input v-model="channelModal.form.base_url" placeholder="https://...">
       </div>
       <div class="form-group">
-        <label>API Key *</label>
-        <input v-model="channelModal.form.api_key" type="password" placeholder="sk-sp-...">
+        <label>Anthropic Base URL（留空用默认，如 https://coding.dashscope.aliyuncs.com/apps/anthropic）</label>
+        <input v-model="channelModal.form.anthropic_base_url" placeholder="https://...">
+      </div>
+      <div class="form-group">
+        <label>API Key{{ channelModal.editId ? '' : ' *' }}</label>
+        <input v-model="channelModal.form.api_key" type="password" :placeholder="channelModal.editId ? '留空不修改' : 'sk-sp-...'">
       </div>
       <div class="form-group">
         <label>支持的模型（逗号分隔）</label>
         <input v-model="channelModal.form.models_str" placeholder="qwen3-coder-plus,qwen3-max">
+      </div>
+      <div class="form-group">
+        <label>自定义请求头（JSON 对象，值为空字符串表示移除该头）</label>
+        <textarea v-model="channelModal.form.extra_headers_str" placeholder='{"X-DashScope-DataInspection": "{\"input\":\"disable\",\"output\":\"disable\"}"}'></textarea>
+      </div>
+      <div class="form-group">
+        <label>强制覆盖模型（留空不覆盖）</label>
+        <input v-model="channelModal.form.force_model" placeholder="claude-3-7-sonnet-20250219">
+      </div>
+      <div class="form-group">
+        <label>强制替换 user_id（留空不替换，替换 user_{X}_account__ 中的 X 部分）</label>
+        <div style="display:flex;gap:6px">
+          <input v-model="channelModal.form.force_user_id" placeholder="20804041e27acb52..." style="flex:1">
+          <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap" @click="channelModal.form.force_user_id=randomHex64()">随机生成</button>
+        </div>
       </div>
       <div class="form-group" style="display:flex;gap:12px">
         <div style="flex:1">
@@ -249,6 +275,36 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" @click="channelModal.show=false">取消</button>
         <button class="btn btn-primary" @click="saveChannel">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log Detail Modal -->
+  <div class="modal-overlay" v-if="logDetail" @click.self="logDetail=null">
+    <div class="modal" style="width:560px">
+      <h3 style="margin-bottom:16px">日志详情 #{{ logDetail.id }}</h3>
+      <div class="log-detail-row"><span class="log-detail-label">时间</span><span class="log-detail-value">{{ formatTime(logDetail.created_at) }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">Token ID</span><span class="log-detail-value">{{ logDetail.token_id }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">Channel ID</span><span class="log-detail-value">{{ logDetail.channel_id }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">模型</span><span class="log-detail-value"><code>{{ logDetail.model }}</code></span></div>
+      <div class="log-detail-row"><span class="log-detail-label">流式</span><span class="log-detail-value"><span class="tag" :class="logDetail.is_stream?'tag-active':'tag-inactive'">{{ logDetail.is_stream?'是':'否' }}</span></span></div>
+      <div class="log-detail-row"><span class="log-detail-label">输入 Token</span><span class="log-detail-value">{{ logDetail.input_tokens }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">输出 Token</span><span class="log-detail-value">{{ logDetail.output_tokens }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">耗时</span><span class="log-detail-value">{{ logDetail.duration }} ms</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">状态码</span><span class="log-detail-value"><span class="tag" :class="logDetail.status_code<400?'tag-active':'tag-inactive'">{{ logDetail.status_code }}</span></span></div>
+      <div class="log-detail-row" v-if="logDetail.error"><span class="log-detail-label">错误</span><span class="log-detail-value" style="color:#c62828">{{ logDetail.error }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">IP</span><span class="log-detail-value">{{ logDetail.ip || '-' }}</span></div>
+      <div class="log-detail-row"><span class="log-detail-label">User-Agent</span><span class="log-detail-value" style="color:#666">{{ logDetail.user_agent || '-' }}</span></div>
+      <div v-if="logDetail.request_body" style="margin-top:12px">
+        <div style="font-size:13px;color:#555;margin-bottom:6px;font-weight:600">请求 Body</div>
+        <div class="log-detail-pre">{{ prettyJSON(logDetail.request_body) }}</div>
+      </div>
+      <div v-if="logDetail.response_body" style="margin-top:12px">
+        <div style="font-size:13px;color:#555;margin-bottom:6px;font-weight:600">响应 Body</div>
+        <div class="log-detail-pre">{{ logDetail.response_body }}</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" @click="logDetail=null">关闭</button>
       </div>
     </div>
   </div>
@@ -294,8 +350,9 @@ createApp({
       logs: [],
       logsTotal: 0,
       logsPage: 1,
-      channelModal: { show: false, error: '', form: { name:'', type:'1', base_url:'', api_key:'', models_str:'', priority:0, weight:1 } },
+      channelModal: { show: false, editId: null, error: '', form: { name:'', type:'1', base_url:'', anthropic_base_url:'', api_key:'', models_str:'', extra_headers_str:'', force_model:'', force_user_id:'', priority:0, weight:1 } },
       tokenModal: { show: false, error: '', form: { name:'', quota_monthly:0, quota_rpm:0 } },
+      logDetail: null,
     }
   },
   mounted() {
@@ -353,16 +410,47 @@ createApp({
       if (data) { this.logs = data.data || []; this.logsTotal = data.total || 0; }
     },
     openChannelModal() {
-      this.channelModal = { show: true, error: '', form: { name:'', type:'1', base_url:'', api_key:'', models_str:'', priority:0, weight:1 } };
+      this.channelModal = { show: true, editId: null, error: '', form: { name:'', type:'1', base_url:'', anthropic_base_url:'', api_key:'', models_str:'', extra_headers_str:'', force_model:'', force_user_id:'', priority:0, weight:1 } };
+    },
+    openEditChannelModal(ch) {
+      const extraStr = (ch.extra_headers && Object.keys(ch.extra_headers).length)
+        ? JSON.stringify(ch.extra_headers, null, 2) : '';
+      this.channelModal = {
+        show: true, editId: ch.id, error: '',
+        form: {
+          name: ch.name,
+          type: String(ch.type),
+          base_url: ch.base_url || '',
+          anthropic_base_url: ch.anthropic_base_url || '',
+          api_key: '',
+          models_str: (ch.models || []).join(', '),
+          extra_headers_str: extraStr,
+          force_model: ch.force_model || '',
+          force_user_id: ch.force_user_id || '',
+          priority: ch.priority,
+          weight: ch.weight,
+        }
+      };
     },
     async saveChannel() {
       this.channelModal.error = '';
       const f = this.channelModal.form;
       const models = f.models_str ? f.models_str.split(',').map(s => s.trim()).filter(Boolean) : [];
-      const data = await this.api('POST', '/channels', {
+      let extra_headers = null;
+      if (f.extra_headers_str && f.extra_headers_str.trim()) {
+        try { extra_headers = JSON.parse(f.extra_headers_str); } catch(e) { this.channelModal.error = '自定义请求头 JSON 格式错误: ' + e.message; return; }
+      }
+      const payload = {
         name: f.name, type: parseInt(f.type), base_url: f.base_url,
-        api_key: f.api_key, models, priority: f.priority, weight: f.weight,
-      });
+        anthropic_base_url: f.anthropic_base_url,
+        api_key: f.api_key, models, extra_headers,
+        force_model: f.force_model, force_user_id: f.force_user_id,
+        priority: f.priority, weight: f.weight,
+      };
+      const editId = this.channelModal.editId;
+      const data = editId
+        ? await this.api('PUT', `/channels/${editId}`, payload)
+        : await this.api('POST', '/channels', payload);
       if (data?.id) { this.channelModal.show = false; this.loadChannels(); }
       else this.channelModal.error = data?.error || 'Failed';
     },
@@ -389,6 +477,15 @@ createApp({
       if (!confirm('确认删除？')) return;
       await this.api('DELETE', `/tokens/${id}`);
       this.loadTokens();
+    },
+    prettyJSON(s) {
+      if (!s) return '';
+      try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; }
+    },
+    randomHex64() {
+      const arr = new Uint8Array(32);
+      crypto.getRandomValues(arr);
+      return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
     },
     formatNumber(n) {
       if (!n) return '0';

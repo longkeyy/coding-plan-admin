@@ -15,10 +15,17 @@ ANTHROPIC_BASE_URL = http://your-server:8080/v1
 ANTHROPIC_AUTH_TOKEN = sk-cp<your-virtual-key>
 ```
 
-### Anthropic 兼容接口
+### Anthropic 兼容接口（已实现）
 
-> ⚠️ **当前版本未实现**，可后续扩展 `/anthropic/v1/messages`。
-> 如需直接用 Anthropic 协议，可在 Channel 的 base_url 填写各渠道原生的 Anthropic 兼容地址（见下文）。
+| 接口 | 方法 | 认证 | 说明 |
+|------|------|------|------|
+| `/anthropic/v1/messages` | POST | `x-api-key: sk-cpXXX` | Anthropic 代理，支持 streaming |
+
+**Claude Code 配置：**
+```
+ANTHROPIC_API_KEY=sk-cp<your-virtual-key>
+ANTHROPIC_BASE_URL=http://your-server:8080/anthropic
+```
 
 ---
 

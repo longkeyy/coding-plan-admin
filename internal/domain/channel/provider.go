@@ -26,6 +26,13 @@ var ProviderDefaultURLs = map[ProviderType]string{
 	ProviderZhipu:     "https://open.bigmodel.cn/api/coding/paas/v4",
 }
 
+// ProviderAnthropicURLs contains known Anthropic-compatible endpoints for each provider
+var ProviderAnthropicURLs = map[ProviderType]string{
+	ProviderAliyun:    "https://coding.dashscope.aliyuncs.com/apps/anthropic",
+	ProviderByteDance: "https://ark.cn-beijing.volces.com/api/coding",
+	ProviderMiniMax:   "https://api.minimaxi.com/anthropic",
+}
+
 func (p ProviderType) Name() string {
 	if name, ok := ProviderNames[p]; ok {
 		return name
@@ -35,6 +42,13 @@ func (p ProviderType) Name() string {
 
 func (p ProviderType) DefaultURL() string {
 	if url, ok := ProviderDefaultURLs[p]; ok {
+		return url
+	}
+	return ""
+}
+
+func (p ProviderType) DefaultAnthropicURL() string {
+	if url, ok := ProviderAnthropicURLs[p]; ok {
 		return url
 	}
 	return ""

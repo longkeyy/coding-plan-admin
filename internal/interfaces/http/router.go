@@ -46,6 +46,7 @@ func NewRouter(
 	tokenHandler := admin.NewTokenHandler(tokenSvc)
 	statsHandler := admin.NewStatsHandler(statsSvc)
 	proxyHandler := proxyhttp.NewHandler(proxySvc, channelRepo)
+	anthropicHandler := proxyhttp.NewAnthropicHandler(proxySvc)
 
 	// Public auth routes
 	auth := r.Group("/api/auth")
@@ -102,6 +103,13 @@ func NewRouter(
 	{
 		v1.POST("/chat/completions", proxyHandler.ChatCompletion)
 		v1.GET("/models", proxyHandler.ListModels)
+	}
+
+	// Anthropic-compatible proxy API (virtual key auth)
+	anthropic := r.Group("/anthropic")
+	anthropic.Use(middleware.APIKeyAuth(tokenSvc))
+	{
+		anthropic.POST("/v1/messages", anthropicHandler.Messages)
 	}
 
 	// Serve embedded web UI

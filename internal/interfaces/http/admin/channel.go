@@ -25,34 +25,42 @@ func (h *ChannelHandler) List(c *gin.Context) {
 	}
 	// Mask API keys in response
 	type ChannelView struct {
-		ID             uint                  `json:"id"`
-		Name           string                `json:"name"`
-		Type           channel.ProviderType  `json:"type"`
-		TypeName       string                `json:"type_name"`
-		BaseURL        string                `json:"base_url"`
-		Models         channel.StringSlice   `json:"models"`
-		Priority       int                   `json:"priority"`
-		Weight         int                   `json:"weight"`
-		Status         int                   `json:"status"`
-		TotalCalls     int64                 `json:"total_calls"`
-		TotalInputTok  int64                 `json:"total_input_tok"`
-		TotalOutputTok int64                 `json:"total_output_tok"`
+		ID               uint                 `json:"id"`
+		Name             string               `json:"name"`
+		Type             channel.ProviderType `json:"type"`
+		TypeName         string               `json:"type_name"`
+		BaseURL          string               `json:"base_url"`
+		AnthropicBaseURL string               `json:"anthropic_base_url"`
+		Models           channel.StringSlice  `json:"models"`
+		ExtraHeaders     channel.HeaderMap    `json:"extra_headers"`
+		ForceModel       string               `json:"force_model"`
+		ForceUserID      string               `json:"force_user_id"`
+		Priority         int                  `json:"priority"`
+		Weight           int                  `json:"weight"`
+		Status           int                  `json:"status"`
+		TotalCalls       int64                `json:"total_calls"`
+		TotalInputTok    int64                `json:"total_input_tok"`
+		TotalOutputTok   int64                `json:"total_output_tok"`
 	}
 	views := make([]ChannelView, len(channels))
 	for i, ch := range channels {
 		views[i] = ChannelView{
-			ID:             ch.ID,
-			Name:           ch.Name,
-			Type:           ch.Type,
-			TypeName:       ch.Type.Name(),
-			BaseURL:        ch.BaseURL,
-			Models:         ch.Models,
-			Priority:       ch.Priority,
-			Weight:         ch.Weight,
-			Status:         ch.Status,
-			TotalCalls:     ch.TotalCalls,
-			TotalInputTok:  ch.TotalInputTok,
-			TotalOutputTok: ch.TotalOutputTok,
+			ID:               ch.ID,
+			Name:             ch.Name,
+			Type:             ch.Type,
+			TypeName:         ch.Type.Name(),
+			BaseURL:          ch.BaseURL,
+			AnthropicBaseURL: ch.AnthropicBaseURL,
+			Models:           ch.Models,
+			ExtraHeaders:     ch.ExtraHeaders,
+			ForceModel:       ch.ForceModel,
+			ForceUserID:      ch.ForceUserID,
+			Priority:         ch.Priority,
+			Weight:           ch.Weight,
+			Status:           ch.Status,
+			TotalCalls:       ch.TotalCalls,
+			TotalInputTok:    ch.TotalInputTok,
+			TotalOutputTok:   ch.TotalOutputTok,
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": views})
@@ -60,13 +68,17 @@ func (h *ChannelHandler) List(c *gin.Context) {
 
 func (h *ChannelHandler) Create(c *gin.Context) {
 	var req struct {
-		Name     string               `json:"name" binding:"required"`
-		Type     channel.ProviderType `json:"type" binding:"required"`
-		BaseURL  string               `json:"base_url"`
-		APIKey   string               `json:"api_key" binding:"required"`
-		Models   []string             `json:"models"`
-		Priority int                  `json:"priority"`
-		Weight   int                  `json:"weight"`
+		Name             string               `json:"name" binding:"required"`
+		Type             channel.ProviderType `json:"type" binding:"required"`
+		BaseURL          string               `json:"base_url"`
+		AnthropicBaseURL string               `json:"anthropic_base_url"`
+		APIKey           string               `json:"api_key" binding:"required"`
+		Models           []string             `json:"models"`
+		ExtraHeaders     map[string]string    `json:"extra_headers"`
+		ForceModel       string               `json:"force_model"`
+		ForceUserID      string               `json:"force_user_id"`
+		Priority         int                  `json:"priority"`
+		Weight           int                  `json:"weight"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -74,13 +86,17 @@ func (h *ChannelHandler) Create(c *gin.Context) {
 	}
 
 	ch, err := h.svc.Create(c.Request.Context(), channelapp.CreateInput{
-		Name:     req.Name,
-		Type:     req.Type,
-		BaseURL:  req.BaseURL,
-		APIKey:   req.APIKey,
-		Models:   req.Models,
-		Priority: req.Priority,
-		Weight:   req.Weight,
+		Name:             req.Name,
+		Type:             req.Type,
+		BaseURL:          req.BaseURL,
+		AnthropicBaseURL: req.AnthropicBaseURL,
+		APIKey:           req.APIKey,
+		Models:           req.Models,
+		ExtraHeaders:     req.ExtraHeaders,
+		ForceModel:       req.ForceModel,
+		ForceUserID:      req.ForceUserID,
+		Priority:         req.Priority,
+		Weight:           req.Weight,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -97,14 +113,18 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 	}
 
 	var req struct {
-		Name     string               `json:"name" binding:"required"`
-		Type     channel.ProviderType `json:"type" binding:"required"`
-		BaseURL  string               `json:"base_url"`
-		APIKey   string               `json:"api_key"`
-		Models   []string             `json:"models"`
-		Priority int                  `json:"priority"`
-		Weight   int                  `json:"weight"`
-		Status   *int                 `json:"status"`
+		Name             string               `json:"name" binding:"required"`
+		Type             channel.ProviderType `json:"type" binding:"required"`
+		BaseURL          string               `json:"base_url"`
+		AnthropicBaseURL string               `json:"anthropic_base_url"`
+		APIKey           string               `json:"api_key"`
+		Models           []string             `json:"models"`
+		ExtraHeaders     map[string]string    `json:"extra_headers"`
+		ForceModel       string               `json:"force_model"`
+		ForceUserID      string               `json:"force_user_id"`
+		Priority         int                  `json:"priority"`
+		Weight           int                  `json:"weight"`
+		Status           *int                 `json:"status"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -112,13 +132,17 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 	}
 
 	ch, err := h.svc.Update(c.Request.Context(), uint(id), channelapp.CreateInput{
-		Name:     req.Name,
-		Type:     req.Type,
-		BaseURL:  req.BaseURL,
-		APIKey:   req.APIKey,
-		Models:   req.Models,
-		Priority: req.Priority,
-		Weight:   req.Weight,
+		Name:             req.Name,
+		Type:             req.Type,
+		BaseURL:          req.BaseURL,
+		AnthropicBaseURL: req.AnthropicBaseURL,
+		APIKey:           req.APIKey,
+		Models:           req.Models,
+		ExtraHeaders:     req.ExtraHeaders,
+		ForceModel:       req.ForceModel,
+		ForceUserID:      req.ForceUserID,
+		Priority:         req.Priority,
+		Weight:           req.Weight,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

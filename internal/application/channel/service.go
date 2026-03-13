@@ -30,13 +30,17 @@ func NewService(repo channel.Repository, encryptionKey string) *Service {
 }
 
 type CreateInput struct {
-	Name    string
-	Type    channel.ProviderType
-	BaseURL string
-	APIKey  string
-	Models  []string
-	Weight  int
-	Priority int
+	Name             string
+	Type             channel.ProviderType
+	BaseURL          string
+	AnthropicBaseURL string
+	APIKey           string
+	Models           []string
+	ExtraHeaders     map[string]string
+	ForceModel       string
+	ForceUserID      string
+	Weight           int
+	Priority         int
 }
 
 func (s *Service) Create(ctx context.Context, in CreateInput) (*channel.Channel, error) {
@@ -61,14 +65,18 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*channel.Channel,
 	}
 
 	ch := &channel.Channel{
-		Name:     in.Name,
-		Type:     in.Type,
-		BaseURL:  baseURL,
-		APIKey:   encrypted,
-		Models:   in.Models,
-		Weight:   in.Weight,
-		Priority: in.Priority,
-		Status:   1,
+		Name:             in.Name,
+		Type:             in.Type,
+		BaseURL:          baseURL,
+		AnthropicBaseURL: in.AnthropicBaseURL,
+		APIKey:           encrypted,
+		Models:           in.Models,
+		ExtraHeaders:     in.ExtraHeaders,
+		ForceModel:       in.ForceModel,
+		ForceUserID:      in.ForceUserID,
+		Weight:           in.Weight,
+		Priority:         in.Priority,
+		Status:           1,
 	}
 	if err := s.repo.Save(ctx, ch); err != nil {
 		return nil, err
@@ -88,7 +96,11 @@ func (s *Service) Update(ctx context.Context, id uint, in CreateInput) (*channel
 	ch.Name = in.Name
 	ch.Type = in.Type
 	ch.BaseURL = in.BaseURL
+	ch.AnthropicBaseURL = in.AnthropicBaseURL
 	ch.Models = in.Models
+	ch.ExtraHeaders = in.ExtraHeaders
+	ch.ForceModel = in.ForceModel
+	ch.ForceUserID = in.ForceUserID
 	ch.Weight = in.Weight
 	ch.Priority = in.Priority
 
