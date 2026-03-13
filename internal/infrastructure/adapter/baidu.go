@@ -13,12 +13,20 @@ import (
 	"time"
 )
 
-// baiduAdapter handles Baidu ERNIE API with OAuth2 authentication
-// Uses AK+SK format: "ak:sk"
+// baiduAdapter handles Baidu ERNIE API.
+//
+// Two modes depending on apiKey format:
+//   - AI Studio mode (recommended): apiKey is a plain access token (no colon).
+//     base_url = https://aistudio.baidu.com/llm/lmapi/v3
+//     Uses standard OpenAI-compatible Bearer auth.
+//   - Qianfan OAuth2 mode (legacy): apiKey = "AK:SK".
+//     base_url = https://aip.baidubce.com
+//     Exchanges AK+SK for access_token via OAuth2.
 type baiduAdapter struct {
 	baseURL     string
-	ak          string // Baidu API Key
-	sk          string // Baidu Secret Key
+	ak          string // Qianfan API Key (OAuth2 mode)
+	sk          string // Qianfan Secret Key (OAuth2 mode)
+	plainToken  string // AI Studio access token (Bearer mode)
 	models      []string
 	accessToken string
 	tokenExpiry time.Time
@@ -26,12 +34,13 @@ type baiduAdapter struct {
 }
 
 func newBaiduAdapter(baseURL, apiKey string, models []string) ProviderAdapter {
-	parts := strings.SplitN(apiKey, ":", 2)
-	ak, sk := "", ""
-	if len(parts) == 2 {
-		ak, sk = parts[0], parts[1]
+	if strings.Contains(apiKey, ":") {
+		// Qianfan OAuth2 mode: "AK:SK"
+		parts := strings.SplitN(apiKey, ":", 2)
+		return &baiduAdapter{baseURL: baseURL, ak: parts[0], sk: parts[1], models: models}
 	}
-	return &baiduAdapter{baseURL: baseURL, ak: ak, sk: sk, models: models}
+	// AI Studio Bearer mode: plain access token
+	return &baiduAdapter{baseURL: baseURL, plainToken: apiKey, models: models}
 }
 
 // getAccessToken fetches or refreshes the OAuth2 access token
@@ -87,17 +96,60 @@ func modelEndpoint(model string) string {
 }
 
 func (a *baiduAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
+	// AI Studio mode: OpenAI-compatible, use plain Bearer token
+	if a.plainToken != "" {
+		return a.chatCompletionOpenAI(ctx, req, w)
+	}
+	// Qianfan OAuth2 mode: custom endpoint format
+	return a.chatCompletionQianfan(ctx, req, w)
+}
+
+// chatCompletionOpenAI handles AI Studio mode (OpenAI-compatible)
+func (a *baiduAdapter) chatCompletionOpenAI(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+a.plainToken)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.WriteHeader(resp.StatusCode)
+
+	if req.Stream {
+		_, _ = io.Copy(w, resp.Body)
+		return &UsageResult{}, nil
+	}
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = w.Write(respBody)
+	return parseUsageFromBody(respBody), nil
+}
+
+// chatCompletionQianfan handles Qianfan OAuth2 mode
+func (a *baiduAdapter) chatCompletionQianfan(ctx context.Context, req *ChatCompletionRequest, w http.ResponseWriter) (*UsageResult, error) {
 	token, err := a.getAccessToken(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get access token: %w", err)
 	}
 
-	// Convert OpenAI format to Baidu format
 	baiduReq := map[string]any{
 		"messages": req.Messages,
 		"stream":   req.Stream,
 	}
-
 	body, err := json.Marshal(baiduReq)
 	if err != nil {
 		return nil, err
@@ -133,34 +185,23 @@ func (a *baiduAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRe
 		return nil, err
 	}
 
-	// Parse Baidu usage format and convert to OpenAI format
 	var baiduResp struct {
 		Result string `json:"result"`
 		Usage  struct {
 			PromptTokens     int `json:"prompt_tokens"`
 			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
-		ErrorCode int    `json:"error_code"`
-		ErrorMsg  string `json:"error_msg"`
 	}
 	if err := json.Unmarshal(respBody, &baiduResp); err != nil {
 		_, _ = w.Write(respBody)
 		return &UsageResult{}, nil
 	}
 
-	// Convert to OpenAI-compatible response format
 	openaiResp := map[string]any{
 		"object": "chat.completion",
 		"model":  req.Model,
 		"choices": []map[string]any{
-			{
-				"index": 0,
-				"message": map[string]any{
-					"role":    "assistant",
-					"content": baiduResp.Result,
-				},
-				"finish_reason": "stop",
-			},
+			{"index": 0, "message": map[string]any{"role": "assistant", "content": baiduResp.Result}, "finish_reason": "stop"},
 		},
 		"usage": map[string]any{
 			"prompt_tokens":     baiduResp.Usage.PromptTokens,
@@ -168,23 +209,23 @@ func (a *baiduAdapter) ChatCompletion(ctx context.Context, req *ChatCompletionRe
 			"total_tokens":      baiduResp.Usage.PromptTokens + baiduResp.Usage.CompletionTokens,
 		},
 	}
-
 	out, _ := json.Marshal(openaiResp)
 	_, _ = w.Write(out)
-	return &UsageResult{
-		InputTokens:  baiduResp.Usage.PromptTokens,
-		OutputTokens: baiduResp.Usage.CompletionTokens,
-	}, nil
+	return &UsageResult{InputTokens: baiduResp.Usage.PromptTokens, OutputTokens: baiduResp.Usage.CompletionTokens}, nil
 }
 
 func (a *baiduAdapter) ListModels(ctx context.Context) ([]string, error) {
 	if len(a.models) > 0 {
 		return a.models, nil
 	}
-	return []string{"ernie-4.5", "ernie-3.5", "ernie-speed"}, nil
+	return []string{"ernie-4.5", "ernie-x1", "ernie-4.0", "ernie-3.5-8k", "ernie-speed"}, nil
 }
 
 func (a *baiduAdapter) Test(ctx context.Context) error {
+	if a.plainToken != "" {
+		// AI Studio mode: just verify token is non-empty
+		return nil
+	}
 	_, err := a.getAccessToken(ctx)
 	return err
 }
