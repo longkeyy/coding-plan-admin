@@ -36,26 +36,26 @@ func (s *IntSlice) Scan(value interface{}) error {
 }
 
 type Token struct {
-	ID        uint      `gorm:"primaryKey"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
-	Name string `gorm:"not null;size:128"`
-	Key  string `gorm:"uniqueIndex;not null;size:64"` // "sk-cp" prefix
+	Name string `gorm:"not null;size:128" json:"name"`
+	Key  string `gorm:"uniqueIndex;not null;size:64" json:"key"`
 
 	// Quota limits (0 = unlimited)
-	QuotaRPM     int   `gorm:"default:0"` // requests per minute
-	QuotaMonthly int64 `gorm:"default:0"` // monthly call count limit
+	QuotaRPM     int   `gorm:"default:0" json:"quota_rpm"`
+	QuotaMonthly int64 `gorm:"default:0" json:"quota_monthly"`
 
 	// Usage stats (denormalized)
-	UsedCalls      int64 `gorm:"default:0"`
-	UsedInputTok   int64 `gorm:"default:0"`
-	UsedOutputTok  int64 `gorm:"default:0"`
+	UsedCalls     int64 `gorm:"default:0" json:"used_calls"`
+	UsedInputTok  int64 `gorm:"default:0" json:"used_input_tok"`
+	UsedOutputTok int64 `gorm:"default:0" json:"used_output_tok"`
 
 	// Access control
-	AllowedChannels IntSlice   `gorm:"type:text"` // empty = allow all
-	Status          int        `gorm:"default:1"` // 1=active 0=disabled
-	ExpiredAt       *time.Time `gorm:"index"`
+	AllowedChannels IntSlice   `gorm:"type:text" json:"allowed_channels"`
+	Status          int        `gorm:"default:1" json:"status"`
+	ExpiredAt       *time.Time `gorm:"index"     json:"expired_at"`
 }
 
 func (t *Token) IsActive() bool {

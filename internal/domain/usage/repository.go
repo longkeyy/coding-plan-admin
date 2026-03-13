@@ -10,23 +10,23 @@ type ListOptions struct {
 }
 
 type OverviewStats struct {
-	TotalCalls      int64
-	TotalInputToks  int64
-	TotalOutputToks int64
+	TotalCalls      int64 `json:"total_calls"`
+	TotalInputToks  int64 `json:"total_input_toks"`
+	TotalOutputToks int64 `json:"total_output_toks"`
 }
 
 type ChannelStats struct {
-	ChannelID      uint
-	TotalCalls     int64
-	TotalInputToks int64
-	TotalOutputToks int64
+	ChannelID       uint  `json:"channel_id"`
+	TotalCalls      int64 `json:"total_calls"`
+	TotalInputToks  int64 `json:"total_input_toks"`
+	TotalOutputToks int64 `json:"total_output_toks"`
 }
 
 type TokenStats struct {
-	TokenID         uint
-	TotalCalls      int64
-	TotalInputToks  int64
-	TotalOutputToks int64
+	TokenID         uint  `json:"token_id"`
+	TotalCalls      int64 `json:"total_calls"`
+	TotalInputToks  int64 `json:"total_input_toks"`
+	TotalOutputToks int64 `json:"total_output_toks"`
 }
 
 type Repository interface {
