@@ -214,18 +214,22 @@
         </div>
         <div class="card">
           <table>
-            <thead><tr><th>ID</th><th>Name</th><th>Key</th><th>Monthly Quota</th><th>Calls</th><th>Input</th><th>Output</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>ID</th><th>Name</th><th>Key</th><th>Allowed Channels</th><th>Monthly Quota</th><th>Calls</th><th>Input</th><th>Output</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               <tr v-for="t in tokens" :key="t.id">
                 <td><code>{{ t.id }}</code></td>
                 <td style="font-weight:500">{{ t.name }}</td>
                 <td><code>{{ t.key }}</code></td>
+                <td style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><code>{{ getChannelNames(t.allowed_channels) || 'All' }}</code></td>
                 <td>{{ t.quota_monthly || '∞' }}</td>
                 <td>{{ t.used_calls }}</td>
                 <td>{{ formatNumber(t.used_input_tok) }}</td>
                 <td>{{ formatNumber(t.used_output_tok) }}</td>
                 <td><span class="tag" :class="t.status===1?'tag-active':'tag-inactive'">{{ t.status===1?'Active':'Off' }}</span></td>
-                <td><button class="btn btn-sm btn-danger" @click="deleteToken(t.id)">Delete</button></td>
+                <td style="white-space:nowrap">
+                  <button class="btn btn-sm" @click="openEditTokenModal(t)">Edit</button>
+                  <button class="btn btn-sm btn-danger" style="margin-left:6px" @click="deleteToken(t.id)">Delete</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -337,11 +341,21 @@
   <!-- Token Modal -->
   <div class="modal-overlay" v-if="tokenModal.show" @click.self="tokenModal.show=false">
     <div class="modal">
-      <h3>Create Token</h3>
+      <h3>{{ tokenModal.editId ? 'Update Token' : 'Create Token' }}</h3>
       <div class="alert-error" v-if="tokenModal.error">{{ tokenModal.error }}</div>
       <div class="form-group">
         <label>Name *</label>
         <input v-model="tokenModal.form.name" placeholder="e.g. My App Token">
+      </div>
+      <div class="form-group">
+        <label>Allowed Channels (empty = all)</label>
+        <div style="border:1px solid var(--accents-2);border-radius:var(--border-radius);padding:12px;max-height:150px;overflow-y:auto">
+          <label v-for="ch in channels" :key="ch.id" style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;cursor:pointer">
+            <input type="checkbox" :value="ch.id" v-model="tokenModal.form.allowed_channels" style="width:auto;margin:0">
+            {{ ch.name }} <span style="color:var(--accents-3);font-size:12px">(#{{ ch.id }})</span>
+          </label>
+          <div v-if="channels.length===0" style="color:var(--accents-3);font-size:13px">No channels available. Please create channels first.</div>
+        </div>
       </div>
       <div class="form-group">
         <label>Monthly Call Limit (0 = unlimited)</label>
@@ -353,7 +367,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn" @click="tokenModal.show=false">Cancel</button>
-        <button class="btn btn-primary" @click="saveToken">Create</button>
+        <button class="btn btn-primary" @click="saveToken">Save</button>
       </div>
     </div>
   </div>
@@ -407,7 +421,7 @@ createApp({
       logsTotal: 0,
       logsPage: 1,
       channelModal: { show: false, editId: null, error: '', form: { name:'', type:'1', base_url:'', anthropic_base_url:'', api_key:'', models_str:'', extra_headers_str:'', force_model:'', force_user_id:'', priority:0, weight:1 } },
-      tokenModal: { show: false, error: '', form: { name:'', quota_monthly:0, quota_rpm:0 } },
+      tokenModal: { show: false, editId: null, error: '', form: { name:'', quota_monthly:0, quota_rpm:0, allowed_channels:[] } },
       logDetail: null,
     };
   },
@@ -521,13 +535,33 @@ createApp({
       this.loadChannels();
     },
     openTokenModal() {
-      this.tokenModal = { show: true, error: '', form: { name:'', quota_monthly:0, quota_rpm:0 } };
+      this.tokenModal = { show: true, editId: null, error: '', form: { name:'', quota_monthly:0, quota_rpm:0, allowed_channels:[] } };
+    },
+    openEditTokenModal(t) {
+      this.tokenModal = {
+        show: true, editId: t.id, error: '',
+        form: {
+          name: t.name,
+          quota_monthly: t.quota_monthly || 0,
+          quota_rpm: t.quota_rpm || 0,
+          allowed_channels: t.allowed_channels || [],
+        }
+      };
     },
     async saveToken() {
       this.tokenModal.error = '';
       const f = this.tokenModal.form;
-      const data = await this.api('POST', '/tokens', { name: f.name, quota_monthly: f.quota_monthly, quota_rpm: f.quota_rpm });
-      if (data?.id) { this.tokenModal.show = false; this.loadTokens(); }
+      const payload = {
+        name: f.name,
+        quota_monthly: f.quota_monthly,
+        quota_rpm: f.quota_rpm,
+        allowed_channels: f.allowed_channels,
+      };
+      const editId = this.tokenModal.editId;
+      const data = editId
+        ? await this.api('PUT', `/tokens/${editId}`, payload)
+        : await this.api('POST', '/tokens', payload);
+      if (data?.id || data?.key) { this.tokenModal.show = false; this.loadTokens(); }
       else this.tokenModal.error = data?.error || 'Failed';
     },
     async deleteToken(id) {
@@ -553,6 +587,14 @@ createApp({
     formatTime(t) {
       if (!t) return '-';
       return new Date(t).toLocaleString('zh-CN');
+    },
+    getChannelNames(ids) {
+      if (!ids || ids.length === 0) return 'All';
+      const names = (ids || []).map(id => {
+        const ch = this.channels.find(c => c.id === id);
+        return ch ? ch.name : '#' + id;
+      });
+      return names.join(', ');
     },
   }
 }).mount('#app');
