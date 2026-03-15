@@ -1,5 +1,5 @@
 # Build stage
-FROM --platform=linux/amd64 golang:1.25-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
 
@@ -14,10 +14,10 @@ RUN go mod download
 COPY . .
 
 # Build the application
-RUN CGO_ENABLED=1 GOOS=linux go build -a -installsuffix cgo -o main .
+RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -a -installsuffix cgo -o main .
 
 # Runtime stage
-FROM alpine:latest
+FROM --platform=linux/amd64 alpine:latest
 
 WORKDIR /app
 
