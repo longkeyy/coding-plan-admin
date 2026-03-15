@@ -1,0 +1,33 @@
+version: '3.8'
+
+services:
+  coding-plan-admin:
+    image: longkeyy/coding-plan-admin:latest
+    container_name: coding-plan-admin
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      platforms:
+        - linux/amd64
+    ports:
+      - "8080:8080"
+    volumes:
+      - coding-plan-data:/app/data
+    environment:
+      - SERVER_PORT=8080
+      - DB_PATH=/app/data/coding-plan.db
+      - JWT_SECRET=your-jwt-secret-change-in-production
+      - ENCRYPTION_KEY=your-32-byte-encryption-key-here
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=admin123
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/api/auth/me"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  coding-plan-data:
+    driver: local
