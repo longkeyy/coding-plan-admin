@@ -110,6 +110,7 @@ func NewRouter(
 	anthropic.Use(middleware.APIKeyAuth(tokenSvc))
 	{
 		anthropic.POST("/v1/messages", anthropicHandler.Messages)
+		anthropic.POST("/v1/messages/count_tokens", anthropicHandler.CountTokens)
 	}
 
 	// Serve embedded web UI

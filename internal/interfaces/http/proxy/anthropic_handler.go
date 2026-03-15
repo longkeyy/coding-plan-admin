@@ -65,3 +65,22 @@ func (h *AnthropicHandler) Messages(c *gin.Context) {
 		c.Request.UserAgent(),
 	)
 }
+
+// CountTokens handles POST /anthropic/v1/messages/count_tokens?beta=true
+// Returns a simple token count based on body length (approximate: 1 token ≈ 4 bytes).
+func (h *AnthropicHandler) CountTokens(c *gin.Context) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "read request body: " + err.Error(), "type": "invalid_request_error"}})
+		return
+	}
+
+	// Simple approximation: 1 token ≈ 4 bytes (character-based estimate)
+	// This is a rough estimate; for production, use a proper tokenizer.
+	inputTokens := len(body) / 4
+	if inputTokens < 1 && len(body) > 0 {
+		inputTokens = 1
+	}
+
+	c.JSON(http.StatusOK, gin.H{"input_tokens": inputTokens})
+}
