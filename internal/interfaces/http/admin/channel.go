@@ -143,6 +143,7 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 		ForceUserID:      req.ForceUserID,
 		Priority:         req.Priority,
 		Weight:           req.Weight,
+		Status:           req.Status,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -162,6 +163,28 @@ func (h *ChannelHandler) Delete(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+}
+
+// SetStatus enables or disables a channel.
+// PATCH /api/channels/:id/status  body: {"status": 0} or {"status": 1}
+func (h *ChannelHandler) SetStatus(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var req struct {
+		Status int `json:"status" binding:"oneof=0 1"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.svc.SetStatus(c.Request.Context(), uint(id), req.Status); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "ok"})
 }
 
 func (h *ChannelHandler) Test(c *gin.Context) {

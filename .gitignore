@@ -1,0 +1,16 @@
+# Database
+*.db
+
+# Build artifacts
+dist/
+coding-plan-admin
+coding-plan-admin-linux
+
+# Compressed files
+*.gz
+
+# Environment files
+.env
+
+# Git
+.git/

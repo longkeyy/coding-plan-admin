@@ -44,7 +44,7 @@ func NewRouter(
 	userHandler := admin.NewUserHandler(userRepo, jwtSecret)
 	channelHandler := admin.NewChannelHandler(channelSvc)
 	tokenHandler := admin.NewTokenHandler(tokenSvc)
-	statsHandler := admin.NewStatsHandler(statsSvc)
+	statsHandler := admin.NewStatsHandler(statsSvc, proxySvc)
 	proxyHandler := proxyhttp.NewHandler(proxySvc, channelRepo)
 	anthropicHandler := proxyhttp.NewAnthropicHandler(proxySvc)
 
@@ -59,6 +59,7 @@ func NewRouter(
 	api.Use(middleware.JWTAuth(jwtSecret))
 	{
 		api.GET("/auth/me", userHandler.Me)
+		api.PUT("/auth/password", userHandler.ChangePassword)
 
 		// Users
 		users := api.Group("/users")
@@ -75,6 +76,7 @@ func NewRouter(
 			channels.POST("", channelHandler.Create)
 			channels.PUT("/:id", channelHandler.Update)
 			channels.DELETE("/:id", channelHandler.Delete)
+			channels.PATCH("/:id/status", channelHandler.SetStatus)
 			channels.POST("/:id/test", channelHandler.Test)
 		}
 
@@ -90,6 +92,7 @@ func NewRouter(
 		// Stats
 		statsGroup := api.Group("/stats")
 		{
+			statsGroup.GET("/inflight", statsHandler.Inflight)
 			statsGroup.GET("/overview", statsHandler.Overview)
 			statsGroup.GET("/channels", statsHandler.ByChannel)
 			statsGroup.GET("/tokens", statsHandler.ByToken)

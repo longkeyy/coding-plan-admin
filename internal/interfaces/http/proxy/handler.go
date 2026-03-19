@@ -53,33 +53,47 @@ func (h *Handler) ChatCompletion(c *gin.Context) {
 		c.Request.Context(),
 		t, ch, &req,
 		c.Writer,
+		c.Request.Header,
 		c.ClientIP(),
 		c.Request.UserAgent(),
 	)
 }
 
 func (h *Handler) ListModels(c *gin.Context) {
+	tok, _ := c.Get(middleware.TokenKey)
+	t, _ := tok.(*token.Token)
+
 	channels, err := h.channelRepo.ListEnabled(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	// Collect unique models from all enabled channels
+	// Collect unique models from enabled channels that the token is allowed to use
 	modelSet := make(map[string]bool)
 	for _, ch := range channels {
+		if t != nil && !t.CanUseChannel(ch.ID) {
+			continue
+		}
 		for _, m := range ch.Models {
 			modelSet[m] = true
 		}
 	}
 
 	type ModelObj struct {
-		ID     string `json:"id"`
-		Object string `json:"object"`
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		Created int64  `json:"created"`
+		OwnedBy string `json:"owned_by"`
 	}
 	models := make([]ModelObj, 0, len(modelSet))
 	for m := range modelSet {
-		models = append(models, ModelObj{ID: m, Object: "model"})
+		models = append(models, ModelObj{
+			ID:      m,
+			Object:  "model",
+			Created: 0,
+			OwnedBy: "system",
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{

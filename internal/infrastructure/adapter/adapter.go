@@ -247,6 +247,49 @@ func ReplaceUserID(body []byte, forceUserID string) []byte {
 	return body
 }
 
+// ModelRewriteWriter wraps an http.ResponseWriter and replaces occurrences of
+// forcedModel with originalModel in every Write call. This ensures that when
+// force_model is used, the client still sees the model name they requested.
+// Safe for both non-streaming (single write) and SSE streaming (per-chunk writes).
+type ModelRewriteWriter struct {
+	http.ResponseWriter
+	old []byte // forced model bytes to find
+	new []byte // original model bytes to replace with
+}
+
+// NewModelRewriteWriter returns a writer that rewrites model names, or the
+// original writer unchanged when no rewrite is needed.
+func NewModelRewriteWriter(w http.ResponseWriter, forcedModel, originalModel string) http.ResponseWriter {
+	if forcedModel == "" || originalModel == "" || forcedModel == originalModel {
+		return w
+	}
+	return &ModelRewriteWriter{
+		ResponseWriter: w,
+		old:            []byte(`"model":"` + forcedModel + `"`),
+		new:            []byte(`"model":"` + originalModel + `"`),
+	}
+}
+
+func (mw *ModelRewriteWriter) Write(p []byte) (int, error) {
+	replaced := bytes.ReplaceAll(p, mw.old, mw.new)
+	// Also handle the case with a space after colon: "model": "xxx"
+	oldSpaced := bytes.ReplaceAll(mw.old, []byte(`":"`), []byte(`": "`))
+	newSpaced := bytes.ReplaceAll(mw.new, []byte(`":"`), []byte(`": "`))
+	replaced = bytes.ReplaceAll(replaced, oldSpaced, newSpaced)
+	n, err := mw.ResponseWriter.Write(replaced)
+	if n != len(replaced) && err == nil {
+		return len(p), nil
+	}
+	// Return original length to satisfy caller expectations
+	return len(p), err
+}
+
+func (mw *ModelRewriteWriter) Flush() {
+	if f, ok := mw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // parseUsageFromBody extracts token usage from an OpenAI-format response body
 func parseUsageFromBody(body []byte) *UsageResult {
 	var resp struct {

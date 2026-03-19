@@ -41,6 +41,7 @@ type CreateInput struct {
 	ForceUserID      string
 	Weight           int
 	Priority         int
+	Status           *int // nil = don't change (for update), non-nil = set value
 }
 
 func (s *Service) Create(ctx context.Context, in CreateInput) (*channel.Channel, error) {
@@ -103,6 +104,9 @@ func (s *Service) Update(ctx context.Context, id uint, in CreateInput) (*channel
 	ch.ForceUserID = in.ForceUserID
 	ch.Weight = in.Weight
 	ch.Priority = in.Priority
+	if in.Status != nil {
+		ch.Status = *in.Status
+	}
 
 	if in.APIKey != "" {
 		encrypted, err := s.encrypt(in.APIKey)
@@ -116,6 +120,19 @@ func (s *Service) Update(ctx context.Context, id uint, in CreateInput) (*channel
 		return nil, err
 	}
 	return ch, nil
+}
+
+// SetStatus enables (1) or disables (0) a channel.
+func (s *Service) SetStatus(ctx context.Context, id uint, status int) error {
+	ch, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if ch == nil {
+		return errors.New("channel not found")
+	}
+	ch.Status = status
+	return s.repo.Save(ctx, ch)
 }
 
 func (s *Service) Delete(ctx context.Context, id uint) error {

@@ -148,7 +148,11 @@
         <div class="top-bar">
           <h2 style="font-size:24px;letter-spacing:-1px">System Overview</h2>
         </div>
-        <div class="stats-grid">
+        <div class="stats-grid" style="grid-template-columns:repeat(4,1fr)">
+          <div class="stat-card">
+            <div class="label">Inflight</div>
+            <div class="value" :style="{color: inflight > 0 ? 'var(--selection)' : 'var(--foreground)'}">{{ inflight }}</div>
+          </div>
           <div class="stat-card">
             <div class="label">Total Calls</div>
             <div class="value">{{ formatNumber(overview.total_calls || 0) }}</div>
@@ -379,7 +383,7 @@
       <div class="log-detail-row"><span class="log-detail-label">Time</span><span class="log-detail-value">{{ formatTime(logDetail.created_at) }}</span></div>
       <div class="log-detail-row"><span class="log-detail-label">Token</span><span class="log-detail-value">#{{ logDetail.token_id }}</span></div>
       <div class="log-detail-row"><span class="log-detail-label">Channel</span><span class="log-detail-value">#{{ logDetail.channel_id }}</span></div>
-      <div class="log-detail-row"><span class="log-detail-label">Model</span><span class="log-detail-value"><code>{{ logDetail.model }}</code></span></div>
+      <div class="log-detail-row"><span class="log-detail-label">Model</span><span class="log-detail-value"><code>{{ logDetail.model }}</code><template v-if="logDetail.force_model"> → <code>{{ logDetail.force_model }}</code></template></span></div>
       <div class="log-detail-row"><span class="log-detail-label">Stream</span><span class="log-detail-value"><span class="tag" :class="logDetail.is_stream?'tag-active':'tag-inactive'">{{ logDetail.is_stream?'Yes':'No' }}</span></span></div>
       <div class="log-detail-row"><span class="log-detail-label">Input Tokens</span><span class="log-detail-value">{{ logDetail.input_tokens }}</span></div>
       <div class="log-detail-row"><span class="log-detail-label">Output Tokens</span><span class="log-detail-value">{{ logDetail.output_tokens }}</span></div>
@@ -388,9 +392,17 @@
       <div class="log-detail-row" v-if="logDetail.error"><span class="log-detail-label">Error</span><span class="log-detail-value" style="color:var(--error)">{{ logDetail.error }}</span></div>
       <div class="log-detail-row"><span class="log-detail-label">IP</span><span class="log-detail-value">{{ logDetail.ip || '-' }}</span></div>
       <div class="log-detail-row"><span class="log-detail-label">User-Agent</span><span class="log-detail-value" style="color:var(--accents-3)">{{ logDetail.user_agent || '-' }}</span></div>
+      <div v-if="logDetail.request_headers">
+        <div class="log-section-title">Request Headers</div>
+        <div class="log-detail-pre">{{ prettyJSON(logDetail.request_headers) }}</div>
+      </div>
       <div v-if="logDetail.request_body">
         <div class="log-section-title">Request Body</div>
         <div class="log-detail-pre">{{ prettyJSON(logDetail.request_body) }}</div>
+      </div>
+      <div v-if="logDetail.response_headers">
+        <div class="log-section-title">Response Headers</div>
+        <div class="log-detail-pre">{{ prettyJSON(logDetail.response_headers) }}</div>
       </div>
       <div v-if="logDetail.response_body">
         <div class="log-section-title">Response Body</div>
@@ -423,10 +435,15 @@ createApp({
       channelModal: { show: false, editId: null, error: '', form: { name:'', type:'1', base_url:'', anthropic_base_url:'', api_key:'', models_str:'', extra_headers_str:'', force_model:'', force_user_id:'', priority:0, weight:1 } },
       tokenModal: { show: false, editId: null, error: '', form: { name:'', quota_monthly:0, quota_rpm:0, allowed_channels:[] } },
       logDetail: null,
+      inflight: 0,
+      inflightTimer: null,
     };
   },
   mounted() {
     if (this.token) this.loadOverview();
+  },
+  beforeUnmount() {
+    if (this.inflightTimer) clearInterval(this.inflightTimer);
   },
   methods: {
     async api(method, path, body) {
@@ -460,12 +477,21 @@ createApp({
     },
     async loadOverview() {
       this.page = 'overview';
-      const [ov, cs] = await Promise.all([
+      const [ov, cs, inf] = await Promise.all([
         this.api('GET', '/stats/overview'),
         this.api('GET', '/stats/channels'),
+        this.api('GET', '/stats/inflight'),
       ]);
       if (ov) this.overview = ov;
       if (cs) this.channelStats = cs.data || [];
+      if (inf) this.inflight = inf.inflight || 0;
+      // Auto-refresh inflight every 3s while on overview page
+      if (this.inflightTimer) clearInterval(this.inflightTimer);
+      this.inflightTimer = setInterval(async () => {
+        if (this.page !== 'overview') { clearInterval(this.inflightTimer); this.inflightTimer = null; return; }
+        const r = await this.api('GET', '/stats/inflight');
+        if (r) this.inflight = r.inflight || 0;
+      }, 3000);
     },
     async loadChannels() {
       const data = await this.api('GET', '/channels');

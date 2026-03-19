@@ -3,6 +3,9 @@ FROM golang:1.25-alpine AS builder
 
 WORKDIR /app
 
+# Set Go proxy for China
+ENV GOPROXY=https://goproxy.cn,direct
+
 # Install build dependencies
 RUN apk add --no-cache gcc musl-dev libc-dev
 

@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tidwall/sjson"
@@ -25,6 +26,7 @@ type Service struct {
 	tokenRepo   token.Repository
 	usageRepo   usage.Repository
 	channelSvc  ChannelDecrypter
+	inflight    atomic.Int64 // current number of in-flight proxy requests
 }
 
 // ChannelDecrypter decrypts API keys for channels
@@ -44,6 +46,11 @@ func NewService(
 		usageRepo:   usageRepo,
 		channelSvc:  channelSvc,
 	}
+}
+
+// Inflight returns the current number of in-flight proxy requests.
+func (s *Service) Inflight() int64 {
+	return s.inflight.Load()
 }
 
 // Route selects the best channel for the given token and model
@@ -84,8 +91,12 @@ func (s *Service) Forward(
 	ch *channel.Channel,
 	req *adapter.ChatCompletionRequest,
 	w http.ResponseWriter,
+	incomingHeaders http.Header,
 	ip, userAgent string,
 ) {
+	s.inflight.Add(1)
+	defer s.inflight.Add(-1)
+
 	start := time.Now()
 	statusCode := http.StatusOK
 
@@ -101,8 +112,9 @@ func (s *Service) Forward(
 	// Capture request body for logging (marshal original req before adapter transforms it)
 	reqBodyBytes, _ := json.Marshal(req)
 
-	// Wrap writer to capture response bytes for logging
-	cw := adapter.NewCapturingWriter(w)
+	// Wrap writer: rewrite forced model back to original, then capture for logging
+	rw := adapter.NewModelRewriteWriter(w, ch.ForceModel, req.Model)
+	cw := adapter.NewCapturingWriter(rw)
 	adpt := adapter.NewAdapter(&chCopy)
 	result, err := adpt.ChatCompletion(ctx, req, cw)
 
@@ -120,26 +132,31 @@ func (s *Service) Forward(
 	}
 
 	respBodyStr := string(cw.Buf())
+	reqHeadersStr := headersJSON(incomingHeaders)
+	respHeadersStr := headersJSON(http.Header(w.Header()))
 
 	// Async usage logging
 	go func() {
 		bgCtx := context.Background()
 		log := &usage.Log{
-			TokenID:        tok.ID,
-			ChannelID:      ch.ID,
-			Model:          req.Model,
-			RequestCount:   1,
-			InputTokens:    inputTok,
-			OutputTokens:   outputTok,
-			IsStream:       req.Stream,
-			RequestPreview: requestPreview(req),
-			RequestBody:    string(reqBodyBytes),
-			ResponseBody:   respBodyStr,
-			Duration:       duration,
-			StatusCode:     statusCode,
-			Error:          errMsg,
-			IP:             ip,
-			UserAgent:      userAgent,
+			TokenID:         tok.ID,
+			ChannelID:       ch.ID,
+			Model:           req.Model,
+			ForceModel:      ch.ForceModel,
+			RequestCount:    1,
+			InputTokens:     inputTok,
+			OutputTokens:    outputTok,
+			IsStream:        req.Stream,
+			RequestPreview:  requestPreview(req),
+			RequestHeaders:  reqHeadersStr,
+			ResponseHeaders: respHeadersStr,
+			RequestBody:     string(reqBodyBytes),
+			ResponseBody:    respBodyStr,
+			Duration:        duration,
+			StatusCode:      statusCode,
+			Error:           errMsg,
+			IP:              ip,
+			UserAgent:       userAgent,
 		}
 		_ = s.usageRepo.Save(bgCtx, log)
 		_ = s.tokenRepo.IncrStats(bgCtx, tok.ID, 1, int64(inputTok), int64(outputTok))
@@ -172,6 +189,9 @@ func (s *Service) ForwardAnthropic(
 	w http.ResponseWriter,
 	ip, userAgent string,
 ) {
+	s.inflight.Add(1)
+	defer s.inflight.Add(-1)
+
 	start := time.Now()
 	statusCode := http.StatusOK
 
@@ -187,6 +207,13 @@ func (s *Service) ForwardAnthropic(
 		return
 	}
 
+	// Extract original model before any transformations
+	var origBody struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(body, &origBody)
+	originalModel := origBody.Model
+
 	// Apply channel-level body transformations
 	if ch.ForceModel != "" {
 		if b, err := sjson.SetBytes(body, "model", ch.ForceModel); err == nil {
@@ -196,6 +223,9 @@ func (s *Service) ForwardAnthropic(
 	if ch.ForceUserID != "" {
 		body = adapter.ReplaceUserID(body, ch.ForceUserID)
 	}
+
+	// Wrap writer to rewrite forced model back to the original model in responses
+	rw := adapter.NewModelRewriteWriter(w, ch.ForceModel, originalModel)
 
 	targetURL := strings.TrimRight(targetBase, "/") + "/v1/messages"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -241,23 +271,17 @@ func (s *Service) ForwardAnthropic(
 	// Copy response headers
 	for key, vals := range resp.Header {
 		for _, v := range vals {
-			w.Header().Add(key, v)
+			rw.Header().Add(key, v)
 		}
 	}
-	w.WriteHeader(statusCode)
-
-	// Extract model from (possibly transformed) request body
-	var bodyParsed struct {
-		Model string `json:"model"`
-	}
-	_ = json.Unmarshal(body, &bodyParsed)
+	rw.WriteHeader(statusCode)
 
 	var inputTok, outputTok int
 	var respBodyStr string
 
 	isStream := strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream")
 	if isStream {
-		cw := adapter.NewCapturingWriter(w)
+		cw := adapter.NewCapturingWriter(rw)
 		_, _ = io.Copy(cw, resp.Body)
 		respBodyStr = string(cw.Buf())
 		if u := adapter.ParseStreamUsage(cw.Buf()); u != nil {
@@ -266,7 +290,7 @@ func (s *Service) ForwardAnthropic(
 		}
 	} else {
 		respBody, _ := io.ReadAll(resp.Body)
-		_, _ = w.Write(respBody)
+		_, _ = rw.Write(respBody)
 		respBodyStr = string(respBody)
 		// Parse Anthropic non-streaming response usage format
 		var anthropicResp struct {
@@ -286,7 +310,7 @@ func (s *Service) ForwardAnthropic(
 	}
 
 	duration := int(time.Since(start).Milliseconds())
-	model := bodyParsed.Model
+	model := originalModel
 
 	// Extract preview from first user message in Anthropic format
 	var preview string
@@ -309,28 +333,53 @@ func (s *Service) ForwardAnthropic(
 		}
 	}
 
+	reqHeadersStr := headersJSON(incomingHeaders)
+	respHeadersStr := headersJSON(resp.Header)
+
 	go func() {
 		bgCtx := context.Background()
 		log := &usage.Log{
-			TokenID:        tok.ID,
-			ChannelID:      ch.ID,
-			Model:          model,
-			RequestCount:   1,
-			InputTokens:    inputTok,
-			OutputTokens:   outputTok,
-			IsStream:       isStream,
-			RequestPreview: preview,
-			RequestBody:    string(body),
-			ResponseBody:   respBodyStr,
-			Duration:       duration,
-			StatusCode:     statusCode,
-			IP:             ip,
-			UserAgent:      userAgent,
+			TokenID:         tok.ID,
+			ChannelID:       ch.ID,
+			Model:           model,
+			ForceModel:      ch.ForceModel,
+			RequestCount:    1,
+			InputTokens:     inputTok,
+			OutputTokens:    outputTok,
+			IsStream:        isStream,
+			RequestPreview:  preview,
+			RequestHeaders:  reqHeadersStr,
+			ResponseHeaders: respHeadersStr,
+			RequestBody:     string(body),
+			ResponseBody:    respBodyStr,
+			Duration:        duration,
+			StatusCode:      statusCode,
+			IP:              ip,
+			UserAgent:       userAgent,
 		}
 		_ = s.usageRepo.Save(bgCtx, log)
 		_ = s.tokenRepo.IncrStats(bgCtx, tok.ID, 1, int64(inputTok), int64(outputTok))
 		_ = s.channelRepo.IncrStats(bgCtx, ch.ID, 1, int64(inputTok), int64(outputTok))
 	}()
+}
+
+// headersJSON serialises an http.Header to a compact JSON string for logging.
+// Sensitive headers (authorization, x-api-key) are masked.
+func headersJSON(h http.Header) string {
+	if h == nil {
+		return ""
+	}
+	sanitised := make(map[string][]string, len(h))
+	for k, v := range h {
+		lower := strings.ToLower(k)
+		if lower == "authorization" || lower == "x-api-key" {
+			sanitised[k] = []string{"***"}
+		} else {
+			sanitised[k] = v
+		}
+	}
+	b, _ := json.Marshal(sanitised)
+	return string(b)
 }
 
 func supportsModel(ch *channel.Channel, model string) bool {

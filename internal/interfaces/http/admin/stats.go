@@ -5,16 +5,18 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	proxyapp "github.com/longkeyy/coding-plan-admin/internal/application/proxy"
 	"github.com/longkeyy/coding-plan-admin/internal/application/stats"
 	"github.com/longkeyy/coding-plan-admin/internal/domain/usage"
 )
 
 type StatsHandler struct {
-	svc *stats.Service
+	svc      *stats.Service
+	proxySvc *proxyapp.Service
 }
 
-func NewStatsHandler(svc *stats.Service) *StatsHandler {
-	return &StatsHandler{svc: svc}
+func NewStatsHandler(svc *stats.Service, proxySvc *proxyapp.Service) *StatsHandler {
+	return &StatsHandler{svc: svc, proxySvc: proxySvc}
 }
 
 func (h *StatsHandler) Overview(c *gin.Context) {
@@ -42,6 +44,10 @@ func (h *StatsHandler) ByToken(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": s})
+}
+
+func (h *StatsHandler) Inflight(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"inflight": h.proxySvc.Inflight()})
 }
 
 func (h *StatsHandler) Logs(c *gin.Context) {
