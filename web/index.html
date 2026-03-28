@@ -67,6 +67,9 @@
     .btn-danger { color: var(--error); }
     .btn-danger:hover { border-color: var(--error); background: #fff5f5; }
     .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+    .btn-icon { height: 28px; width: 28px; padding: 0; font-size: 15px; }
+    .btn-success { color: #00a854; }
+    .btn-success:hover { border-color: #00a854; background: #f0fff4; }
 
     /* Tags */
     .tag { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 500; border: 1px solid var(--accents-2); }
@@ -186,7 +189,7 @@
       <div v-if="page==='channels'">
         <div class="top-bar">
           <h2 style="font-size:24px;letter-spacing:-1px">Channels</h2>
-          <button class="btn btn-primary btn-sm" @click="openChannelModal()">+ Add New</button>
+          <button class="btn btn-primary btn-sm" @click="openChannelModal()" title="Add Channel">＋</button>
         </div>
         <div class="card">
           <table>
@@ -200,9 +203,10 @@
                 <td>{{ ch.total_calls }}</td>
                 <td><span class="tag" :class="ch.status===1?'tag-active':'tag-inactive'">{{ ch.status===1?'Active':'Off' }}</span></td>
                 <td style="white-space:nowrap">
-                  <button class="btn btn-sm" @click="openEditChannelModal(ch)">Edit</button>
-                  <button class="btn btn-sm" style="margin-left:6px" @click="testChannel(ch.id)">Test</button>
-                  <button class="btn btn-sm btn-danger" style="margin-left:6px" @click="deleteChannel(ch.id)">Delete</button>
+                  <button class="btn btn-icon" @click="openEditChannelModal(ch)" title="Edit">✏️</button>
+                  <button class="btn btn-icon" :class="ch.status===1?'btn-danger':'btn-success'" style="margin-left:4px" @click="toggleChannelStatus(ch)" :title="ch.status===1?'Disable':'Enable'">{{ ch.status===1?'⏸':'▶' }}</button>
+                  <button class="btn btn-icon" style="margin-left:4px" @click="testChannel(ch.id)" title="Test">🔌</button>
+                  <button class="btn btn-icon btn-danger" style="margin-left:4px" @click="deleteChannel(ch.id)" title="Delete">🗑</button>
                 </td>
               </tr>
             </tbody>
@@ -214,7 +218,7 @@
       <div v-if="page==='tokens'">
         <div class="top-bar">
           <h2 style="font-size:24px;letter-spacing:-1px">Tokens</h2>
-          <button class="btn btn-primary btn-sm" @click="openTokenModal()">+ Create Token</button>
+          <button class="btn btn-primary btn-sm" @click="openTokenModal()" title="Create Token">＋</button>
         </div>
         <div class="card">
           <table>
@@ -231,8 +235,8 @@
                 <td>{{ formatNumber(t.used_output_tok) }}</td>
                 <td><span class="tag" :class="t.status===1?'tag-active':'tag-inactive'">{{ t.status===1?'Active':'Off' }}</span></td>
                 <td style="white-space:nowrap">
-                  <button class="btn btn-sm" @click="openEditTokenModal(t)">Edit</button>
-                  <button class="btn btn-sm btn-danger" style="margin-left:6px" @click="deleteToken(t.id)">Delete</button>
+                  <button class="btn btn-icon" @click="openEditTokenModal(t)" title="Edit">✏️</button>
+                  <button class="btn btn-icon btn-danger" style="margin-left:4px" @click="deleteToken(t.id)" title="Delete">🗑</button>
                 </td>
               </tr>
             </tbody>
@@ -265,9 +269,9 @@
             </tbody>
           </table>
           <div style="margin-top:16px;display:flex;gap:8px;align-items:center">
-            <button class="btn btn-sm" :disabled="logsPage<=1" @click="logsPage--;loadLogs()">← Prev</button>
+            <button class="btn btn-icon" :disabled="logsPage<=1" @click="logsPage--;loadLogs()" title="Previous">◀</button>
             <span style="font-size:13px;color:var(--accents-3)">Page {{ logsPage }}</span>
-            <button class="btn btn-sm" @click="logsPage++;loadLogs()">Next →</button>
+            <button class="btn btn-icon" @click="logsPage++;loadLogs()" title="Next">▶</button>
           </div>
         </div>
       </div>
@@ -286,7 +290,7 @@
       </div>
       <div class="form-group">
         <label>Provider Type *</label>
-        <select v-model="channelModal.form.type">
+        <select v-model="channelModal.form.type" @change="onProviderChange">
           <option value="1">阿里云 Qwen</option>
           <option value="2">字节 Doubao</option>
           <option value="3">百度 ERNIE</option>
@@ -296,11 +300,11 @@
       </div>
       <div class="form-group">
         <label>OpenAI Base URL</label>
-        <input v-model="channelModal.form.base_url" placeholder="Leave blank to use default">
+        <input v-model="channelModal.form.base_url" :placeholder="providerDefaultURL(channelModal.form.type)">
       </div>
       <div class="form-group">
         <label>Anthropic Base URL</label>
-        <input v-model="channelModal.form.anthropic_base_url" placeholder="Leave blank to use default">
+        <input v-model="channelModal.form.anthropic_base_url" :placeholder="providerAnthropicURL(channelModal.form.type) || 'Leave blank to use default'">
       </div>
       <div class="form-group">
         <label>API Key{{ channelModal.editId ? '' : ' *' }}</label>
@@ -322,7 +326,7 @@
         <label>Force User ID (replaces X in user_{X}_account__)</label>
         <div style="display:flex;gap:8px">
           <input v-model="channelModal.form.force_user_id" placeholder="Leave blank to disable" style="flex:1">
-          <button type="button" class="btn btn-sm" style="white-space:nowrap" @click="channelModal.form.force_user_id=randomHex64()">Random</button>
+          <button type="button" class="btn btn-sm" style="white-space:nowrap" @click="channelModal.form.force_user_id=randomHex64()" title="Generate random">🎲</button>
         </div>
       </div>
       <div style="display:flex;gap:16px">
@@ -336,8 +340,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn" @click="channelModal.show=false">Cancel</button>
-        <button class="btn btn-primary" @click="saveChannel">Save Changes</button>
+        <button class="btn" @click="channelModal.show=false" title="Cancel">✕</button>
+        <button class="btn btn-primary" @click="saveChannel" title="Save">✓ Save</button>
       </div>
     </div>
   </div>
@@ -370,8 +374,8 @@
         <input v-model.number="tokenModal.form.quota_rpm" type="number">
       </div>
       <div class="modal-footer">
-        <button class="btn" @click="tokenModal.show=false">Cancel</button>
-        <button class="btn btn-primary" @click="saveToken">Save</button>
+        <button class="btn" @click="tokenModal.show=false" title="Cancel">✕</button>
+        <button class="btn btn-primary" @click="saveToken" title="Save">✓ Save</button>
       </div>
     </div>
   </div>
@@ -409,7 +413,7 @@
         <div class="log-detail-pre">{{ logDetail.response_body }}</div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" @click="logDetail=null">Close</button>
+        <button class="btn btn-primary" @click="logDetail=null" title="Close">✕ Close</button>
       </div>
     </div>
   </div>
@@ -506,7 +510,14 @@ createApp({
       if (data) { this.logs = data.data || []; this.logsTotal = data.total || 0; }
     },
     openChannelModal() {
-      this.channelModal = { show: true, editId: null, error: '', form: { name:'', type:'1', base_url:'', anthropic_base_url:'', api_key:'', models_str:'', extra_headers_str:'', force_model:'', force_user_id:'', priority:0, weight:1 } };
+      const defaultType = '1';
+      this.channelModal = { show: true, editId: null, error: '', form: {
+        name:'', type: defaultType,
+        base_url: this.providerDefaultURL(defaultType),
+        anthropic_base_url: this.providerAnthropicURL(defaultType),
+        api_key:'', models_str:'', extra_headers_str:'', force_model:'',
+        force_user_id: this.randomHex64(), priority:0, weight:1
+      }};
     },
     openEditChannelModal(ch) {
       const extraStr = (ch.extra_headers && Object.keys(ch.extra_headers).length)
@@ -550,6 +561,24 @@ createApp({
         : await this.api('POST', '/channels', payload);
       if (data?.id) { this.channelModal.show = false; this.loadChannels(); }
       else this.channelModal.error = data?.error || 'Failed';
+    },
+    async toggleChannelStatus(ch) {
+      const newStatus = ch.status === 1 ? 0 : 1;
+      await this.api('PATCH', `/channels/${ch.id}/status`, { status: newStatus });
+      this.loadChannels();
+    },
+    onProviderChange() {
+      const t = this.channelModal.form.type;
+      this.channelModal.form.base_url = this.providerDefaultURL(t);
+      this.channelModal.form.anthropic_base_url = this.providerAnthropicURL(t);
+    },
+    providerDefaultURL(type) {
+      const m = {'1':'https://coding.dashscope.aliyuncs.com/v1','2':'https://ark.cn-beijing.volces.com/api/v3','3':'https://aistudio.baidu.com/llm/lmapi/v3','4':'https://api.minimaxi.com/v1','5':'https://open.bigmodel.cn/api/coding/paas/v4'};
+      return m[String(type)] || '';
+    },
+    providerAnthropicURL(type) {
+      const m = {'1':'https://coding.dashscope.aliyuncs.com/apps/anthropic','2':'https://ark.cn-beijing.volces.com/api/coding','4':'https://api.minimaxi.com/anthropic'};
+      return m[String(type)] || '';
     },
     async testChannel(id) {
       const data = await this.api('POST', `/channels/${id}/test`);

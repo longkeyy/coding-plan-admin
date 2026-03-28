@@ -106,6 +106,8 @@ func NewRouter(
 	{
 		v1.POST("/chat/completions", proxyHandler.ChatCompletion)
 		v1.GET("/models", proxyHandler.ListModels)
+		v1.POST("/messages", anthropicHandler.Messages)
+		v1.POST("/messages/count_tokens", anthropicHandler.CountTokens)
 	}
 
 	// Anthropic-compatible proxy API (virtual key auth)
