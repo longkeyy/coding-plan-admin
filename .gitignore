@@ -1,6 +1,6 @@
 # Database (except coding-plan.db which is tracked by LFS)
 *.db
-!coding-plan.db
+data/
 
 # Build artifacts
 dist/

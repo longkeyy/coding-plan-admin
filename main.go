@@ -25,7 +25,7 @@ var webFS embed.FS
 func main() {
 	config.Load()
 
-	db.Init(config.C.Database.Path)
+	db.Init(config.C.Database.DSN)
 
 	// Initialize repositories
 	userRepo := repo.NewUserRepository(db.DB)

@@ -18,14 +18,14 @@ type ServerConfig struct {
 }
 
 type DatabaseConfig struct {
-	Path string
+	DSN string
 }
 
 type AuthConfig struct {
-	JWTSecret       string
-	AdminUsername   string
-	AdminPassword   string
-	EncryptionKey   string // 32-byte AES key for encrypting API keys
+	JWTSecret     string
+	AdminUsername string
+	AdminPassword string
+	EncryptionKey string // 32-byte AES key for encrypting API keys
 }
 
 var C Config
@@ -36,7 +36,7 @@ func Load() {
 	}
 
 	viper.SetDefault("SERVER_PORT", "8080")
-	viper.SetDefault("DB_PATH", "coding-plan.db")
+	viper.SetDefault("DB_DSN", "sqlite://coding-plan.db")
 	viper.SetDefault("ADMIN_USERNAME", "admin")
 
 	viper.AutomaticEnv()
@@ -46,7 +46,7 @@ func Load() {
 			Port: getEnv("SERVER_PORT", "8080"),
 		},
 		Database: DatabaseConfig{
-			Path: getEnv("DB_PATH", "coding-plan.db"),
+			DSN: getDatabaseDSN(),
 		},
 		Auth: AuthConfig{
 			JWTSecret:     requireEnv("JWT_SECRET"),
@@ -70,4 +70,14 @@ func requireEnv(key string) string {
 		log.Fatalf("required environment variable %s is not set", key)
 	}
 	return v
+}
+
+func getDatabaseDSN() string {
+	if v := os.Getenv("DB_DSN"); v != "" {
+		return v
+	}
+	if v := os.Getenv("DB_PATH"); v != "" {
+		return "sqlite://" + v
+	}
+	return "sqlite://coding-plan.db"
 }

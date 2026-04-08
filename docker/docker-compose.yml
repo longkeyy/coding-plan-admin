@@ -15,7 +15,7 @@ services:
       - coding-plan-data:/app/data
     environment:
       - SERVER_PORT=8080
-      - DB_PATH=/app/data/coding-plan.db
+      - DB_DSN=sqlite:///app/data/coding-plan.db
       - JWT_SECRET=your-jwt-secret-change-in-production
       - ENCRYPTION_KEY=your-32-byte-encryption-key-here
       - ADMIN_USERNAME=admin

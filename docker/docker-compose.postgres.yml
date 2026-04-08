@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: coding-plan-postgres
+    environment:
+      - POSTGRES_DB=coding_plan
+      - POSTGRES_USER=codingplan
+      - POSTGRES_PASSWORD=codingplan
+    volumes:
+      - coding-plan-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codingplan -d coding_plan"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  coding-plan-admin:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - SERVER_PORT=8080
+      - DB_DSN=postgres://codingplan:codingplan@postgres:5432/coding_plan?sslmode=disable
+      - JWT_SECRET=your-jwt-secret-change-in-production
+      - ENCRYPTION_KEY=your-32-byte-encryption-key-here
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=admin123
+
+volumes:
+  coding-plan-postgres-data:
+    driver: local

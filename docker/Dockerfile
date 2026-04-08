@@ -36,8 +36,8 @@ EXPOSE 8080
 # Volume for database persistence
 VOLUME ["/app/data"]
 
-# Environment variable for database path
-ENV DB_PATH=/app/data/coding-plan.db
+# Environment variable for database dsn
+ENV DB_DSN=sqlite:///app/data/coding-plan.db
 
 # Run the application
 CMD ["./main"]
